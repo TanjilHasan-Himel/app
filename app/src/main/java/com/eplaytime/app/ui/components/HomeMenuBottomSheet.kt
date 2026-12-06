@@ -115,9 +115,9 @@ fun HomeMenuBottomSheet(
 
             // 2. Scheduler & Sleep
             MenuActionItem(
-                icon = Icons.Default.Alarm,
-                title = "Sleep Timer & Alarms",
-                subtitle = "Set auto-stop timer or scheduled musical alarms",
+                icon = Icons.Default.Schedule,
+                title = "Sleep Timer & Scheduler",
+                subtitle = "Set scheduled playback and gentle fade timers",
                 iconTint = SoftGold,
                 onClick = {
                     onDismiss()

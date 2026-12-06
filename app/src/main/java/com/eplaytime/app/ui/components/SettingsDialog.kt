@@ -136,7 +136,7 @@ fun SettingsDialog(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "Audio, Notifications, Alarms & Battery",
+                                text = "Audio, Notifications, Schedules & Battery",
                                 fontFamily = OutfitFontFamily,
                                 fontWeight = FontWeight.Light,
                                 fontSize = 12.sp,

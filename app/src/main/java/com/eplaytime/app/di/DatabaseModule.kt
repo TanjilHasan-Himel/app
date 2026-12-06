@@ -27,19 +27,7 @@ object DatabaseModule {
     fun providePlayTimeDatabase(
         @ApplicationContext context: Context
     ): PlayTimeDatabase {
-        return Room.databaseBuilder(
-            context,
-            PlayTimeDatabase::class.java,
-            "playtime_database"
-        )
-            .addMigrations(
-                PlayTimeDatabase.MIGRATION_6_8,
-                PlayTimeDatabase.MIGRATION_7_8,
-                PlayTimeDatabase.MIGRATION_8_9,
-                PlayTimeDatabase.MIGRATION_9_10,
-                PlayTimeDatabase.MIGRATION_10_11
-            )
-            .build()
+        return PlayTimeDatabase.getDatabase(context)
     }
 
     /**

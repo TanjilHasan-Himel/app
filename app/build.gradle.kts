@@ -97,6 +97,8 @@ android {
         buildConfig = true
     }
 
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
+
     applicationVariants.all {
         val variant = this
         outputs.all {
@@ -106,6 +108,10 @@ android {
             }
         }
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 kotlin {

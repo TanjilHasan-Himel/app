@@ -32,8 +32,8 @@ import com.eplaytime.app.data.model.Song
         SavedQueue::class,
         SavedQueueItem::class
     ],
-    version = 11,
-    exportSchema = false
+    version = 12,
+    exportSchema = true
 )
 abstract class PlayTimeDatabase : RoomDatabase() {
 
@@ -56,10 +56,23 @@ abstract class PlayTimeDatabase : RoomDatabase() {
                     PlayTimeDatabase::class.java,
                     "playtime_database"
                 )
-                    .addMigrations(MIGRATION_6_8, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                    .addMigrations(MIGRATION_6_8, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                     .build()
                 INSTANCE = instance
                 instance
+            }
+        }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `scheduled_tasks` ADD COLUMN `fadeOutSeconds` INTEGER NOT NULL DEFAULT 10")
+                db.execSQL("ALTER TABLE `scheduled_tasks` ADD COLUMN `activePositionMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `scheduled_tasks` ADD COLUMN `fadePlayedMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `scheduled_tasks` ADD COLUMN `sessionStartedAtMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `scheduled_tasks` ADD COLUMN `stopAtEpochMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `scheduled_tasks` ADD COLUMN `appliedSystemVolume` INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE `scheduled_tasks` ADD COLUMN `volumeRouteKey` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `scheduled_tasks` ADD COLUMN `isPreview` INTEGER NOT NULL DEFAULT 0")
             }
         }
 

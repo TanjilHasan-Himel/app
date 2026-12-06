@@ -32,11 +32,10 @@ Status values: **Not started**, **In progress**, **Implemented**, **Verified**, 
 
 ### F0A Toolchain
 
-- Current working environment: AGP 8.9.3, Gradle 9.1.0, JDK 25, compile/target 36.
-- Official AGP 8.9 pairing is Gradle 8.11.1, but Gradle 8.11.1 cannot run here with the only
-  installed JDK 25. Do not silently leave a non-building wrapper.
-- Next toolchain decision is one isolated task: use a project/CI JDK 17 or 21 with Gradle 8.11.1,
-  or perform a separately scoped AGP 9/API 37 migration. Do not mix that migration with product work.
+- Current verified combination: AGP 8.9.3, Gradle 9.1.0, JDK 21 daemon, compile/target 36.
+- The Windows launcher can use the installed JDK 25; `gradle/gradle-daemon-jvm.properties` selects
+  JDK 21 for Gradle tasks, and CI uses Temurin 21. Debug build, tests and lint pass with this setup.
+- AGP 9/API 37 remains a separate future migration; do not mix it into scheduler work.
 
 ### F0B Compatible stable libraries
 
@@ -53,9 +52,11 @@ Status values: **Not started**, **In progress**, **Implemented**, **Verified**, 
 
 ### F0C Persistence and security
 
-- Export Room schemas and add populated v8→v9→v10 migration instrumentation.
-- Restrict the custom DSP/session-ID command to Audia. Trusted system/Auto controllers receive only
-  standard media/library commands; reject or limit all others.
+- Export Room schemas and verify populated v8→v12 and v11→v12 migrations (completed for current
+  schema; Android device instrumentation passed).
+- Restrict the custom DSP/session-ID/status commands to Audia's verified UID. Trusted system/Auto
+  controllers receive only standard media/library commands; an external-controller negative test
+  and the wider Android Auto contract remain open.
 - Replace global cleartext permission with a scoped radio-stream policy.
 - Persist scheduled `activePositionMs`; recovery restores track index and bounded position.
 - Merge or remove the duplicate engagement/recommendation workers; reminders must be explicit opt-in.
@@ -175,3 +176,43 @@ Every agent must append to QA and update this roadmap with:
 3. Exact commands and test/device results.
 4. Explicit `NOT TESTED` cases.
 5. Remaining risk and the next executable gate.
+
+## Scheduled Playback research priority — 2026-12-05
+
+The user explicitly requested a scheduling volume/fade investigation before implementation planning.
+Research is recorded in `AUDIA_SCHEDULED_VOLUME_RESEARCH.md`; no application behavior or roadmap gate
+was changed. Existing code overrides media volume and fades in, but scheduled fade-out is absent;
+startup ordering, hidden headphone limits, session ownership and recovery need repair/verification.
+
+The next task for that request is to agree target-volume/output policy, separate fade-in/fade-out
+durations, stop timing and interruption/restoration behavior before implementing it. Broader work
+remains at **F0**. The outstanding F0C persistence gate is exported schemas and populated migration
+coverage; current source is schema v11 with export disabled, so include v8→v9→v10→v11 preservation.
+All timed hardware/audio, migration instrumentation and broader device gates remain unverified.
+
+## Scheduled Playback implementation priority — 2026-12-05
+
+The user authorized the researched scheduling repair and a simpler, polished UI/UX. This overrides
+the default phase order only for this scope. Status: **In progress**; F0 is not yet Verified.
+
+- Keep one service player and media-stream playback. Apply the saved volume at the nearest supported
+  system step, with no hidden app-level headphone cap; platform limits remain authoritative.
+- Independent 0–60s fades; audible-time fade-in and final-item/deadline fade-out. A time limit starts
+  at first audible playback, includes later pauses, and is an upper bound on content length.
+- Restore the old volume while the session owns it; manual volume/output changes relinquish that
+  ownership. A 30-second Preview uses the same service path and never becomes a recurring schedule.
+- Persist original volume before overriding it, position/fade progress, cycle identity and a fixed
+  deadline. Reject duplicate starts; replace overlapping sessions after cleanup. Bounded recovery
+  never resumes previews or expired/legacy sessions without a captured ownership record.
+- Schema v12 adds explicit defaults; export v11/v12 and test populated forward migrations. KSP2 is
+  enabled to avoid KSP1's compiler-classloader serialization conflict when reading exported schemas.
+- Editor: scrollable sections, fixed Save/Preview actions, precise percent control, separate fades,
+  repeat days, explicit end limits and state restoration. List: readable cards, readiness actions
+  and delete confirmation. Preserve the artwork-first Player and per-song loop behavior.
+
+Implementation is complete; the feature remains **Implemented, not Verified** until the remaining
+hardware matrix is exercised. Exact evidence is in `AUDIA_QA.md`. The next executable task is to
+test scheduled playback with audible media on speaker, wired and Bluetooth outputs, then exercise
+audio focus, notification Stop, service/process death, reboot recovery, and restoration after an
+output switch. Record each unexecuted hardware case as NOT TESTED. Do not create a release tag from
+this work.

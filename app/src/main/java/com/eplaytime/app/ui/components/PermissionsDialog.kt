@@ -131,10 +131,10 @@ fun PermissionsDialog(
                     onAction = { PermissionHelper.openNotificationSettings(context) }
                 )
 
-                // 3. Exact Alarms
+                // 3. Exact Schedule Timing
                 PermissionItemRow(
                     icon = Icons.Default.Schedule,
-                    title = "Exact Alarms (Scheduler)",
+                    title = "Exact Schedule Timing",
                     subtitle = "Accurate timing for scheduled music sessions",
                     isGranted = alarmGranted,
                     actionText = "Allow",

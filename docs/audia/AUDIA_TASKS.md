@@ -19,6 +19,7 @@
 | UI-003 | P2 | QUEUE-001, RADIO-001 | Folder, Home feed, carousel, radio search | Folder playback always exposes the active local/radio MiniPlayer; Recently Played uses an accessible depth carousel; radio search scope is explicit. | Implemented; phone pass after navigation-inset repair, wider matrix pending |
 | UI-004 | P2 | UI-003 | Home Most Played | One featured real-data card with rank, readable metadata, swipe, arrows, tap-to-play and lightweight fallback rendering. | Implemented; phone interaction pass, extended responsive matrix pending |
 | DSP-001 | P1 | SERVICE-001, EFFECT-001 | DSP feasibility, isolated filter prototype | Preserve the OEM-effect baseline; document licensing/latency constraints; prove a disabled-safe biquad with deterministic tests before playback integration. | Feasibility and isolated prototype complete; playback integration and audio measurement pending |
+| SCHEDULE-001 | P1, user priority 2026-12-05 | F0 persistence/service | scheduler editor/list, service session, DAO/schema | Saved target overrides low media volume; independent fades; deterministic stop/restore/ownership; bounded recovery; populated migration and device/UI regression evidence. | Implemented; audible-route/lifecycle matrix remains |
 
 Next validation batch: unlocked-device radio playback, search/favorite/recent persistence, notification controls, HLS/progressive streams and network-switch regression. Authorized secondary lyrics provider remains gated on credentials/licensing.
 
@@ -28,7 +29,9 @@ Detailed scope, dependencies and exit gates now live in `AUDIA_EXECUTION_ROADMAP
 
 `F0 foundation/security/recovery → A1 Android Auto → L2 playlists/saved queues → P3 gapless/ReplayGain → B4 backup → T5 tags/Open With → PERF6 benchmarks`.
 
-The next executable task is F0C. Do not infer that the existing transient Media3 queue is a saved
-queue, that the current in-memory Tag Studio writes files, or that the empty Auto browse callback is
-a completed Android Auto integration.
+The user-prioritized Scheduled Playback implementation is in place; its next executable verification
+is audible speaker/wired/Bluetooth playback plus focus, notification Stop, service/process death,
+reboot recovery and route-change restoration on hardware. Broader F0C work remains after that gate.
+Do not infer that the existing transient Media3 queue is a saved queue, that the current in-memory
+Tag Studio writes files, or that the empty Auto browse callback is a completed Android Auto integration.
 

@@ -96,9 +96,7 @@ class AlarmScheduler(private val context: Context) {
     private fun createAlarmIntent(task: ScheduledTask): PendingIntent {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = AlarmReceiver.ACTION_SCHEDULED_PLAYBACK
-            putExtra(AlarmReceiver.EXTRA_SONG_URI, task.songUri)
             putExtra(AlarmReceiver.EXTRA_ALARM_ID, task.id)
-            putExtra(AlarmReceiver.EXTRA_TARGET_VOLUME, task.targetVolume)
         }
 
         return PendingIntent.getBroadcast(

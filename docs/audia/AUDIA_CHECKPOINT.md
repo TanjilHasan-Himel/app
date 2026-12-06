@@ -506,3 +506,104 @@ the F0 gate evidence is recorded.
 - Install release APK to connected physical test device (`SM-M315F`).
 - Push commit and tag `v9.1.3` to GitHub upon user confirmation.
 
+## Scheduled Playback volume and fades investigation — 2026-12-05
+
+- **Scope/authorization:** The user explicitly prioritized a full investigation of saved schedule
+  volume, gentle fade-in/fade-out and playback when phone media volume is low. They requested
+  research before planning/implementation. No application code, dependency, database, device,
+  version, commit, tag or publication change was made.
+- **Files changed:** Added `AUDIA_SCHEDULED_VOLUME_RESEARCH.md`; appended this milestone and a QA
+  record; added the research priority/remaining gate note to `AUDIA_EXECUTION_ROADMAP.md`.
+- **Delivered:** Traced the complete schedule path and shared volume writers; researched official
+  Android/Media3 documentation; documented current volume override/fade-in, absent scheduled
+  fade-out, hidden headphone cap, startup ordering, session/restore/recovery risks and raw exported
+  alarm-command boundary. Added proposed behavior, affected files, migration dependencies and a
+  concrete acceptance matrix. These are static findings, not reproduced hardware failures.
+- **Verification:** Initial `git status --short` was empty. Required command
+  `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug` completed **BUILD SUCCESSFUL in 9m 7s**,
+  exit 0 (53 actionable tasks: 4 executed, 49 up-to-date); debug APK assembled. Unit task was
+  **UP-TO-DATE**; existing XML has 12 suites, 53 tests, 0 failures/errors/skips, not a new test run.
+  No focused scheduler volume/fade regression tests were found; the scheduler test class covers
+  three occurrence calculations. `git diff --check` passed, exit 0. Final `git status --short`
+  contains only these four documentation files; no unrelated source was overwritten. Existing
+  Gradle deprecation warnings remain; no toolchain migration was attempted.
+- **NOT TESTED:** Physical-device scheduled playback, audio quality, Android Auto, migration
+  instrumentation, process-death/focus/route/notification regression, performance, battery,
+  accessibility and responsive cases. No feature/gate advanced to Verified.
+- **Exact next task:** Discuss and agree volume/output policy, independent fades, stop timing,
+  overlap/takeover, manual volume and recovery/restore semantics. Then implement the startup
+  volume/ownership repair with focused tests before adding persisted fade-out. The broader
+  roadmap remains at F0; first outstanding F0C persistence work is exported schemas and populated
+  v8→v9→v10→v11 migration coverage (current `exportSchema = false`).
+
+## Scheduled Playback volume/fade implementation and device regression — 2026-12-05
+
+- **Scope:** Continued the user-authorized implementation of saved schedule volume, independent
+  fade-in/fade-out, safe restoration/recovery and a clearer scheduler editor/list.
+- **Files changed:** `ScheduledPlaybackSession.kt`, `ScheduledPlaybackPolicy.kt`, `MusicService.kt`,
+  `AlarmReceiver.kt`, `AlarmScheduler.kt`, `BootRescheduleWorker.kt`, `ScheduledTask.kt`,
+  `ScheduledTaskDao.kt`, `PlayTimeDatabase.kt`, `DatabaseModule.kt`, `MusicViewModel.kt`,
+  `SchedulerViewModel.kt`, `AlarmDialog.kt`, `SchedulerScreen.kt`, `HomeScreen.kt`,
+  `AndroidManifest.xml`, `app/build.gradle.kts`, `gradle.properties`,
+  `gradle/gradle-daemon-jvm.properties`, `.github/workflows/build-and-release.yml`, Room v11/v12
+  schema JSON, three Android test classes, one JVM policy test, and Audia research/roadmap/QA/tasks
+  documentation.
+- **Behavior delivered:** Scheduler stores 0–100% target, independent 0–60s fades and end limit;
+  shared service player applies the nearest system media-volume index and an audible-time gain
+  envelope. It persists volume ownership, route key, playback checkpoint and fixed stop deadline;
+  manual volume/output changes relinquish restoration. Preview uses the same session for 30 seconds.
+  The editor has accessible volume/fade controls, repeat/end sections and fixed Preview/Save actions;
+  list cards expose readiness and confirmed deletion. Controller custom commands now require the
+  app UID. Room v12 has explicit v11 migration and exported schemas.
+- **Verification:** `.\gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest :app:connectedDebugAndroidTest` — **BUILD SUCCESSFUL in 8m 26s**, 60 JVM and 8 connected instrumented tests passed; lint 0 errors (153 warnings); debug and instrumentation APKs assembled. Device: Samsung SM-M315F / Android 12. `git diff --check` passed. A separate targeted silent-audio fade test also passed after the test was corrected to sample a sufficiently long envelope.
+- **NOT TESTED:** audible audio quality; speaker/wired/Bluetooth route behavior; focus, call and noisy-route transitions; interactive notification Stop; process-death/reboot restoration with real app data; Android Auto/external-UID negative test; battery/performance; landscape/tablet/TalkBack. Silent fixtures prove the digital envelope and system-volume policy, not perceived loudness.
+- **Remaining risk:** OEM volume caps/fixed-volume policy may limit the requested target. STREAM_MUSIC is system-wide while overridden. Recovery, output ownership and trust boundary need hardware/controller negative testing.
+- **Exact next task:** Exercise scheduled playback with audible media on speaker, wired and Bluetooth routes, then test audio focus, notification Stop, process death, reboot recovery and output-switch restoration. Keep SCHEDULE-001 and F0 implemented/in progress until recorded evidence closes these cases; no release tag created.
+
+## Scheduler UI/UX Polish & Physical Device Debug Installation — 2026-12-06
+
+- **Scope:** User requested verification and device installation of the new Scheduled Playback volume/fade and UI/UX work (`dekhot oei gula thi hoil onaki , insall koro to`).
+- **Audit Findings & Fixes:**
+  - Verified that `com.eplaytime.app` had been uninstalled at the end of the prior `connectedDebugAndroidTest` run.
+  - Found four corrupted `?` separator glyphs in `AlarmDialog.kt` and `SchedulerScreen.kt` (replacing intended bullet `•`), unsorted repeat-day display order, `selectedTab == 1` delay start-time preview not updating immediately upon switching from `At a time` to `After a delay`, legacy `PLAYLIST` chip selection state in `AlarmDialog.kt`, and missing in-screen `"Stop session"` button on active scheduled session cards in `SchedulerScreen.kt`.
+- **Files changed:** `app/src/main/java/com/eplaytime/app/ui/components/AlarmDialog.kt`, `app/src/main/java/com/eplaytime/app/ui/screens/SchedulerScreen.kt`, `app/src/main/java/com/eplaytime/app/ui/viewmodel/SchedulerViewModel.kt`, `docs/audia/AUDIA_CHECKPOINT.md`.
+- **Verification:**
+  - `.\gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleDebug` — **`BUILD SUCCESSFUL in 4m 38s`**; 60 JVM tests across 13 suites passed (`0` failures/errors/skipped), `Audia-v9.1.3-debug.apk` assembled cleanly.
+  - `adb -s R58N72BVFVD install -r app\build\outputs\apk\debug\Audia-v9.1.3-debug.apk` — **`Success`**.
+  - Verified `versionCode=94` / `versionName=9.1.3` installed; cold-launched `com.eplaytime.app/.MainActivity` with live PID `11278` and zero Audia crash entries in `logcat -b crash`.
+- **NOT TESTED:** Post-edit Compose instrumentation rerun (`ScheduleDialogTest`, `ScheduledPlaybackDeviceTest`), audible music loudness/fade feel across speaker/wired/Bluetooth, audio focus/call/noisy-route transitions, interactive notification Stop, process-death/reboot recovery, Android Auto/external-UID rejection, performance, battery, landscape/tablet, and TalkBack. Feature remains **Implemented, not Verified**.
+- **Exact next task:** User and/or QA test the installed build on `SM-M315F` with real audible songs (target volume override when phone media volume is low, Preview, Fade in/Fade out, Stop & volume restore, speaker/wired/Bluetooth route changes, focus/call, process death/reboot); keep changes uncommitted and do not create a release tag until verified.
+
+## Scheduler Studio Glass UI/UX, Snap Wheels, Live Fade Graph & Naming Fix — 2026-12-06
+
+- **Scope:** User rejected the flat unstyled scheduler UI/UX, broken vertical swipe number scrolling, and remaining user-facing `"Alarm"` naming (`HomeMenuBottomSheet`, `PermissionsDialog`, `SettingsDialog`, `OnboardingScreen`, `SchedulerScreen`), requesting zero regressions to existing features.
+- **Files changed:**
+  - `AlarmDialog.kt`: Redesigned as an Audia OLED Black + Soft Gold studio console (`StudioGlassCard` grouping, `AudiaGlassChip` styling, smooth continuous `Slider` without tick clutter, live `FadeEnvelopeGraph` `Canvas`, 1-tap `FadePresetSeconds` pills + `-5s/+5s` steppers, `SnapNumberWheel` using `LazyColumn` + `rememberSnapFlingBehavior` + `NestedScrollConnection` isolation so vertical swipe rolls hours/minutes continuously, saved `Playlist` source option, sticky Preview/Save console bar).
+  - `SchedulerScreen.kt`: Studio dashboard with top gold gradient aura, next-up banner, collapsible battery readiness warning (`Later` dismiss), live active/preview session meter card (`Stop preview` / `Stop session`), sleek `TaskCard`s with `Oswald` clock display and compact pill badges, and centered atmospheric empty state.
+  - `SchedulerViewModel.kt`: Injected existing `PlaylistDao` to expose `playlists` (`ScheduledPlaylistOption`) into `SchedulerScreen`/`AlarmDialog`.
+  - `HomeMenuBottomSheet.kt`, `PermissionsDialog.kt`, `SettingsDialog.kt`, `OnboardingScreen.kt`, `SchedulerScreen.kt`: Replaced user-facing `"Alarm"` copy referring to Scheduled Playback with `"Scheduler"` / `"Scheduled playback"` / `"Exact Schedule Timing"` while keeping system ringtone/alarm-cutter `"Set Alarm"` untouched.
+  - `ScheduleDialogTest.kt`: Updated for Playlist selection, 1-tap `"Fade out 15 seconds"` chip, `1.3x` font scale reachability, and added `hourAndMinuteWheelsRollOnVerticalSwipe`.
+  - `docs/audia/SPEC-scheduler-ui-ux.md`, `docs/audia/AUDIA_QA.md`, `docs/audia/AUDIA_CHECKPOINT.md`.
+- **Verification (post-final-edit):**
+  - `.\gradlew.bat --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest` — **`BUILD SUCCESSFUL in 5m 38s`** (`60` JVM tests passed, `0` lint errors, debug & test APKs built).
+  - `adb -s R58N72BVFVD shell am instrument -w -e class com.eplaytime.app.ScheduleDialogTest,com.eplaytime.app.ScheduledTaskMigrationTest com.eplaytime.app.test/androidx.test.runner.AndroidJUnitRunner` on `SM-M315F` / Android 12 — **`OK (5 tests)`** in `19.277s` (3 dialog UI/wheel-swipe/Playlist/1.3x tests + 2 Room migration tests).
+  - Visual screenshot review on `SM-M315F` confirmed smooth continuous gold slider, `FadeEnvelopeGraph`, `SnapNumberWheel` drum dial, and single-row chip alignment after refinement.
+  - Installed `Audia-v9.1.3-debug.apk` (`versionCode=94`, `versionName=9.1.3`) on `SM-M315F`, uninstalled `com.eplaytime.app.test`, launched `MainActivity` (PID `15879`, zero Audia crashes in `logcat -b crash`).
+- **NOT TESTED:** Post-UI-redesign rerun of `ScheduledPlaybackDeviceTest` (already passed prior to UI-only edits; service/audio engine untouched), audible speaker/wired/Bluetooth music fade quality, audio focus/call/noisy-route transitions, interactive notification Stop, process-death/reboot recovery, Android Auto/external-UID rejection, landscape/tablet, battery/performance, TalkBack. Feature remains **Implemented, not Verified**.
+- **Exact next task:** User evaluates the installed Scheduler UI/UX and wheels on `SM-M315F` and exercises audible scheduled playback across speaker/wired/Bluetooth, focus, notification Stop, and process-death/reboot recovery before closing `SCHEDULE-001` / `F0`. Keep changes uncommitted; do not tag a release.
+
+## Production Release v9.1.4 (Code 95) & Professional Update Card Sync — 2026-12-06
+
+- **Scope:** User confirmed pushing with a professional update card/release notes (`ok to upadte professinal update caerd er sathe kore , then push koira dao huh ?`).
+- **Files changed:**
+  - `app/version.properties` (`VERSION_CODE=95`, `VERSION_NAME=9.1.4`)
+  - `AboutScreen.kt` (fallback `"9.1.4"`, `"December 6, 2026"`)
+  - `Legals.kt` (EULA & Privacy Policy updated to `Version 9.1.4`, `December 6, 2026`)
+  - `.github/workflows/build-and-release.yml` (upgraded CI-generated `version.json` with polished, consumer-grade `releaseTitle` and `releaseNotes`)
+  - `public/main:version.json` (`TanjilHasan-Himel/app` Fastly CDN update payload bumped to `versionCode: 95`, `versionName: "9.1.4"`)
+- **Verification:**
+  - `.\gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` — **`BUILD SUCCESSFUL in 13m 11s`** (`60` JVM tests passed, debug & R8 release APKs generated).
+  - `apksigner.bat verify --verbose app\build\outputs\apk\release\Audia-v9.1.4.apk` — verified (`v2` scheme, 1 signer).
+- **NOT TESTED:** Post-v9.1.4 version-bump rerun of `ConnectedDebugAndroidTest`; audible scheduled playback hardware matrix (`speaker/wired/Bluetooth`, focus, notification Stop, process death/reboot, Android Auto, landscape/tablet, TalkBack) remains **NOT TESTED** until field verification.
+- **Exact next task:** Verify GitHub Actions CI run for tag `v9.1.4` and complete remaining physical audible playback & lifecycle verification for `SCHEDULE-001` / `F0`.
+

@@ -32,7 +32,7 @@ class BootRescheduleWorker(
                     task.activeCycleId.isEmpty() && task.lastResult !in setOf("COMPLETED", "PLAYING")
                 val nextRunAt = alarmScheduler.scheduleAlarm(task)
                 if (nextRunAt == null) {
-                    taskDao.updateRunState(task.id, task.lastRunAt, "NEEDS_PERMISSION", "", 0, 0)
+                    taskDao.updateSchedulingState(task.id, 0, "NEEDS_PERMISSION")
                 } else {
                     taskDao.updateSchedulingState(
                         task.id,

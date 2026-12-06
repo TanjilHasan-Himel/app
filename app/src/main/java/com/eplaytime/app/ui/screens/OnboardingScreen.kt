@@ -376,7 +376,7 @@ private fun PermissionsStep(
             PermissionCard(
                 icon = Icons.Default.BatteryChargingFull,
                 title = "Battery Saver Whitelist",
-                description = "Ensures scheduled alarms wake phone on time",
+                description = "Ensures scheduled playback starts on time",
                 isGranted = batteryGranted,
                 isRequired = false,
                 onAction = {

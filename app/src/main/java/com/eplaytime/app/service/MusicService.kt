@@ -31,6 +31,7 @@ import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancel
 import android.util.Log
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -42,15 +43,19 @@ class MusicService : MediaLibraryService() {
     companion object {
         const val ACTION_PLAY_ALARM = "com.eplaytime.app.action.PLAY_ALARM"
         const val ACTION_STOP_ALARM = "com.eplaytime.app.action.STOP_ALARM"
-        const val EXTRA_SONG_URI = "extra_song_uri"
         const val EXTRA_ALARM_ID = "extra_alarm_id"
-        const val EXTRA_TARGET_VOLUME = "extra_target_volume"
-        const val EXTRA_ALARM_SINGLE_SHOT = "extra_alarm_single_shot"
-        const val EXTRA_ALARM_CONTENT_URIS = "extra_alarm_content_uris"
-        const val EXTRA_ALARM_FADE_SECONDS = "extra_alarm_fade_seconds"
-        const val EXTRA_ALARM_STOP_AFTER_MINUTES = "extra_alarm_stop_after_minutes"
-        const val EXTRA_ALARM_RECOVERY = "extra_alarm_recovery"
-        const val EXTRA_ALARM_ORIGINAL_VOLUME = "extra_alarm_original_volume"
+        private const val EXTRA_SCHEDULE_AUTH = "schedule_auth"
+        private val scheduleNonce = java.util.UUID.randomUUID().toString()
+        internal const val ACTION_GET_SCHEDULE_PLAYBACK_STATUS = "ACTION_GET_SCHEDULE_PLAYBACK_STATUS"
+
+        // Raw service starts are exported for Media3; scheduled commands need process-local proof.
+        internal fun scheduleIntent(context: android.content.Context, taskId: Long) =
+            Intent(context, MusicService::class.java).setAction(ACTION_PLAY_ALARM)
+                .putExtra(EXTRA_ALARM_ID, taskId).putExtra(EXTRA_SCHEDULE_AUTH, scheduleNonce)
+
+        internal fun stopScheduleIntent(context: android.content.Context, expectedTaskId: Long = -1) =
+            Intent(context, MusicService::class.java).setAction(ACTION_STOP_ALARM)
+                .putExtra(EXTRA_SCHEDULE_AUTH, scheduleNonce).putExtra(EXTRA_ALARM_ID, expectedTaskId)
         const val NOTIFICATION_ID_ALARM = 12345
         private const val TAG = "MusicService"
 
@@ -74,11 +79,7 @@ class MusicService : MediaLibraryService() {
 
     private var player: ExoPlayer? = null
     private var mediaSession: MediaLibrarySession? = null
-    private var isAlarmSingleShotMode = false
-    private var fadeCoroutine: kotlinx.coroutines.Job? = null
-    private var scheduledStopJob: kotlinx.coroutines.Job? = null
-    private var activeScheduledTaskId = -1L
-    private var previousSystemVolume: Int? = null
+    private lateinit var scheduledSession: ScheduledPlaybackSession
     private val serviceScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
     )
@@ -88,186 +89,52 @@ class MusicService : MediaLibraryService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
-            recoverInterruptedScheduledSession()
+            if (showScheduledNotification()) scheduledSession.recover()
             return START_STICKY
         }
-        if (intent?.action == ACTION_STOP_ALARM) {
-            Log.d(TAG, "Stop alarm action received, terminating scheduled playback")
-            isAlarmSingleShotMode = false
-            fadeCoroutine?.cancel()
-            scheduledStopJob?.cancel()
-            player?.stop()
-            player?.clearMediaItems()
-            finishScheduledSession("STOPPED")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (intent?.action == ACTION_PLAY_ALARM) {
-            val uriString = intent.getStringExtra(EXTRA_SONG_URI)
-            val volume = intent.getFloatExtra(EXTRA_TARGET_VOLUME, 1.0f)
-            val singleShot = intent.getBooleanExtra(EXTRA_ALARM_SINGLE_SHOT, true)
-            val isRecovery = intent.getBooleanExtra(EXTRA_ALARM_RECOVERY, false)
-            activeScheduledTaskId = intent.getLongExtra(EXTRA_ALARM_ID, -1L)
-            
-            if (uriString != null) {
-                // 1. Override the system media volume to perfectly match exactly what the user scheduled
-                try {
-                    val audioManager = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
-                    val maxSystemVolume = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
-                    previousSystemVolume = intent.getIntExtra(EXTRA_ALARM_ORIGINAL_VOLUME, -1)
-                        .takeIf { it >= 0 }
-                        ?: audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
-                    if (!isRecovery && activeScheduledTaskId >= 0) serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        scheduledTaskDao.updateOriginalSystemVolume(
-                            activeScheduledTaskId,
-                            previousSystemVolume ?: -1
-                        )
-                    }
-                    
-                    val devices = audioManager.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
-                    val hasHeadphones = devices.any {
-                        it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                            it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                            it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
-                    }
-                    
-                    val safeVolume = if (hasHeadphones) volume.coerceAtMost(0.5f) else volume
-                    val targetSystemVolume = (maxSystemVolume * safeVolume.coerceIn(0f, 1f)).toInt()
-                    
-                    audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, targetSystemVolume, 0)
-                    Log.d(TAG, "System STREAM_MUSIC volume overridden to exactly $targetSystemVolume / $maxSystemVolume (Headphones: $hasHeadphones)")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Could not override system volume (might lack permission)", e)
-                }
-
-
-                val songTitle = intent.getStringExtra("extra_song_title") ?: "Alarm Playback"
-                val stopIntent = Intent(this, MusicService::class.java).apply {
-                    action = ACTION_STOP_ALARM
-                }
-                val stopPendingIntent = android.app.PendingIntent.getService(
-                    this,
-                    1,
-                    stopIntent,
-                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-                )
-
-                // Start absolute FGS immediately to prevent Android 12+ 10-second timeout FGS crash
-                try {
-                    val nm = getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                        val channel = android.app.NotificationChannel("playtime_al", "Audia Player Scheduler", android.app.NotificationManager.IMPORTANCE_HIGH)
-                        nm.createNotificationChannel(channel)
-                    }
-                    val notification = androidx.core.app.NotificationCompat.Builder(this, "playtime_al")
-                        .setSmallIcon(R.drawable.ic_audia_notification)
-                        .setContentTitle(songTitle)
-                        .setContentText("Playing scheduled alarm")
-                        .setOngoing(true)
-                        .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Alarm", stopPendingIntent)
-                        .build()
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                        androidx.core.app.ServiceCompat.startForeground(
-                            this,
-                            NOTIFICATION_ID_ALARM,
-                            notification,
-                            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                        )
-                    } else {
-                        startForeground(NOTIFICATION_ID_ALARM, notification)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to startForeground", e)
-                }
-
-
-                val metadata = androidx.media3.common.MediaMetadata.Builder()
-                    .setTitle(songTitle)
-                    .setArtist("Audia Player Scheduler")
-                    .build()
-
-                val contentUris = intent.getStringArrayListExtra(EXTRA_ALARM_CONTENT_URIS)
-                    ?.filter(String::isNotBlank)
-                    .orEmpty()
-                    .ifEmpty { listOf(uriString) }
-                val items = contentUris.mapIndexed { index, uri ->
-                    MediaItem.Builder()
-                        .setMediaId("schedule:$activeScheduledTaskId:$index")
-                        .setUri(uri)
-                        .setMediaMetadata(metadata)
-                        .build()
-                }
-                player?.let { exo ->
-                    isAlarmSingleShotMode = singleShot
-                    exo.stop()
-                    exo.clearMediaItems()
-                    exo.repeatMode = Player.REPEAT_MODE_OFF
-                    exo.shuffleModeEnabled = false
-                    exo.setMediaItems(items)
-                    
-                    // 2. Start internally at completely silent (0f) for the fade-in effect
-                    exo.volume = 0f
-                    exo.prepare()
-                    exo.play()
-
-                    // 3. Launch a smooth fade-in coroutine gracefully turning it up over 10 seconds
-                    fadeCoroutine?.cancel()
-                    fadeCoroutine = serviceScope.launch {
-                        val fadeDuration = intent.getIntExtra(EXTRA_ALARM_FADE_SECONDS, 10)
-                            .coerceIn(0, 120) * 1_000L
-                        val fadeInterval = 100L    // update every 100ms
-                        val steps = (fadeDuration / fadeInterval).toInt().coerceAtLeast(1)
-                        
-                        // We fade internal volume from 0 to 1.0 (since the system-level volume is now perfect)
-                        val targetInternalVolume = 1.0f
-                        val volumeStep = targetInternalVolume / steps
-
-                        for (i in 1..steps) {
-                            kotlinx.coroutines.delay(fadeInterval)
-                            val activePlayer = player ?: break
-                            if (!activePlayer.playWhenReady) break
-                            activePlayer.volume = (activePlayer.volume + volumeStep).coerceAtMost(targetInternalVolume)
-                        }
-                        
-                        player?.volume = targetInternalVolume
-                        Log.d(TAG, "Fade-in playback complete and reached max level")
-                    }
-
-                    scheduledStopJob?.cancel()
-                    val stopAfterMinutes = intent.getIntExtra(EXTRA_ALARM_STOP_AFTER_MINUTES, 0)
-                    if (stopAfterMinutes > 0) {
-                        scheduledStopJob = serviceScope.launch {
-                            delay(stopAfterMinutes.coerceAtMost(24 * 60) * 60_000L)
-                            player?.let { p ->
-                                p.stop()
-                                p.clearMediaItems()
-                            }
-                            finishScheduledSession("COMPLETED")
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf()
-                        }
-                    }
-
-                    serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        if (activeScheduledTaskId >= 0) {
-                            scheduledTaskDao.getTaskById(activeScheduledTaskId)?.let { task ->
-                                scheduledTaskDao.updateRunState(
-                                    task.id, System.currentTimeMillis(), "PLAYING",
-                                    task.activeCycleId, 0, task.recoveryAttempts
-                                )
-                            }
-                        }
-                    }
-
-                    Log.d(TAG, "Playback scheduler started. singleShot=$singleShot uri=$uriString")
-                }
+        if (intent.action == ACTION_PLAY_ALARM || intent.action == ACTION_STOP_ALARM) {
+            if (intent.getStringExtra(EXTRA_SCHEDULE_AUTH) != scheduleNonce) {
+                Log.w(TAG, "Rejected unauthorised scheduled playback command")
+                if (!scheduledSession.isActive && player?.playWhenReady != true) stopSelf(startId)
+                return START_NOT_STICKY
             }
+            if (!showScheduledNotification()) return START_NOT_STICKY
+            if (intent.action == ACTION_STOP_ALARM) scheduledSession.stop(expectedTaskId = intent.getLongExtra(EXTRA_ALARM_ID, -1))
+            else scheduledSession.start(intent.getLongExtra(EXTRA_ALARM_ID, -1))
+            return START_STICKY
         }
-        return if (intent?.action == ACTION_PLAY_ALARM) START_STICKY
-        else super.onStartCommand(intent, flags, startId)
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun showScheduledNotification(): Boolean {
+        return try {
+            val manager = getSystemService(android.app.NotificationManager::class.java)
+            val channelId = "scheduled_playback_v2"
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(android.app.NotificationChannel(
+                    channelId, "Scheduled playback", android.app.NotificationManager.IMPORTANCE_LOW
+                ).apply { setSound(null, null); enableVibration(false) })
+            }
+            val stop = android.app.PendingIntent.getBroadcast(this, 1,
+                Intent(this, com.eplaytime.app.receiver.AlarmReceiver::class.java)
+                    .setAction(ACTION_STOP_ALARM),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+            val notification = androidx.core.app.NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(R.drawable.ic_audia_notification)
+                .setContentTitle("Scheduled playback")
+                .setContentText("Your music session is active")
+                .setSilent(true).setOnlyAlertOnce(true).setOngoing(true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop)
+                .build()
+            androidx.core.app.ServiceCompat.startForeground(this, NOTIFICATION_ID_ALARM, notification,
+                if (android.os.Build.VERSION.SDK_INT >= 29)
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+            true
+        } catch (error: Exception) {
+            Log.e(TAG, "Cannot start scheduled foreground playback", error)
+            stopSelf()
+            false
+        }
     }
 
     // Callback for MediaSession & Android Auto MediaLibrary events
@@ -277,15 +144,27 @@ class MusicService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            val isInternal = controller.uid == android.os.Process.myUid() || controller.packageName == packageName
+            val isInternal = controller.uid == android.os.Process.myUid()
+            if (!isInternal && !controller.isTrusted) return MediaSession.ConnectionResult.reject()
             val sessionCommandsBuilder = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
             // Security: only expose internal DSP session ID command to Audia's own verified process
             if (isInternal) {
                 sessionCommandsBuilder.add(SessionCommand("ACTION_GET_AUDIO_SESSION_ID", Bundle.EMPTY))
+                sessionCommandsBuilder.add(SessionCommand(ACTION_GET_SCHEDULE_PLAYBACK_STATUS, Bundle.EMPTY))
             }
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommandsBuilder.build())
                 .build()
+        }
+
+        override fun onPlayerInteractionFinished(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            playerCommands: Player.Commands
+        ) {
+            if (playerCommands.contains(Player.COMMAND_STOP) && scheduledSession.isActive) {
+                scheduledSession.stop()
+            }
         }
 
         override fun onGetLibraryRoot(
@@ -359,8 +238,12 @@ class MusicService : MediaLibraryService() {
             mediaItems: List<MediaItem>
         ): ListenableFuture<List<MediaItem>> {
             val currentSongs = musicRepository.songs.value
-            val resolvedItems = mediaItems.map { item ->
-                if (item.requestMetadata.mediaUri != null) {
+            val internal = controller.uid == android.os.Process.myUid()
+            val resolvedItems = mediaItems.mapNotNull { item ->
+                if (!internal) {
+                    val songId = item.mediaId.takeIf { it.startsWith("song_") }?.removePrefix("song_")?.toLongOrNull()
+                    currentSongs.find { it.id == songId }?.let(::songToMediaItem)
+                } else if (item.requestMetadata.mediaUri != null) {
                     item
                 } else {
                     val idStr = item.mediaId
@@ -420,7 +303,7 @@ class MusicService : MediaLibraryService() {
             command: SessionCommand,
             args: Bundle
         ): ListenableFuture<SessionResult> {
-            val isInternal = controller.uid == android.os.Process.myUid() || controller.packageName == packageName
+            val isInternal = controller.uid == android.os.Process.myUid()
             if (!isInternal) {
                 Log.w(TAG, "Rejected custom command ${command.customAction} from external controller: ${controller.packageName} (UID: ${controller.uid})")
                 return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
@@ -437,6 +320,15 @@ class MusicService : MediaLibraryService() {
                         putInt("AUDIO_SESSION_ID", sessionId)
                     }
                     Log.d(TAG, "Responding to ACTION_GET_AUDIO_SESSION_ID with session: $sessionId")
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS, extras))
+                } else if (action == ACTION_GET_SCHEDULE_PLAYBACK_STATUS) {
+                    val status = SchedulePlaybackState.status.value
+                    val extras = Bundle().apply {
+                        putLong("TASK_ID", status.taskId)
+                        putBoolean("IS_PREVIEW", status.isPreview)
+                        putInt("EFFECTIVE_PERCENT", status.effectivePercent)
+                        putFloat("PLAYER_GAIN", status.gain)
+                    }
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS, extras))
                 } else {
                     Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
@@ -616,25 +508,17 @@ class MusicService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         initializePlayer()
+        scheduledSession = ScheduledPlaybackSession(this, player!!, scheduledTaskDao, serviceScope) {
+            if (player?.playWhenReady != true) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            } else getSystemService(android.app.NotificationManager::class.java).cancel(NOTIFICATION_ID_ALARM)
+        }
         player?.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 radioRetryCount = 0
                 radioFallbackTried = false
-                val taskId = activeScheduledTaskId
-                // Read player on Main thread to avoid IllegalStateException: Player is accessed on the wrong thread
-                val currentTrackIndex = player?.currentMediaItemIndex?.coerceAtLeast(0) ?: 0
-                if (taskId >= 0) serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    scheduledTaskDao.getTaskById(taskId)?.let { task ->
-                        scheduledTaskDao.updateRunState(
-                            task.id,
-                            task.lastRunAt,
-                            "PLAYING",
-                            task.activeCycleId,
-                            currentTrackIndex,
-                            task.recoveryAttempts
-                        )
-                    }
-                }
+                scheduledSession.onQueueChanged()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -642,23 +526,14 @@ class MusicService : MediaLibraryService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (isAlarmSingleShotMode && playbackState == Player.STATE_ENDED) {
-                    player?.pause()
-                    player?.seekTo(0L)
-                    isAlarmSingleShotMode = false
-                    finishScheduledSession("COMPLETED")
-                    Log.d(TAG, "Alarm single-shot completed, stopping service")
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                if (scheduledSession.isActive && playbackState == Player.STATE_ENDED) {
+                    scheduledSession.stop("COMPLETED")
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (isAlarmSingleShotMode) {
-                    isAlarmSingleShotMode = false
-                    finishScheduledSession("FAILED")
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                if (scheduledSession.isActive) {
+                    scheduledSession.stop("FAILED")
                     return
                 }
                 val exo = player ?: return
@@ -688,99 +563,6 @@ class MusicService : MediaLibraryService() {
                 }
             }
         })
-    }
-
-    private fun finishScheduledSession(result: String) {
-        fadeCoroutine?.cancel()
-        scheduledStopJob?.cancel()
-        previousSystemVolume?.let { original ->
-            runCatching {
-                val audioManager = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
-                audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, original, 0)
-            }.onFailure { Log.e(TAG, "Unable to restore media volume", it) }
-        }
-        previousSystemVolume = null
-        val taskId = activeScheduledTaskId
-        activeScheduledTaskId = -1L
-        if (taskId >= 0) serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            scheduledTaskDao.getTaskById(taskId)?.let { task ->
-                scheduledTaskDao.updateRunState(
-                    task.id, task.lastRunAt, result, "", 0, 0
-                )
-                scheduledTaskDao.updateOriginalSystemVolume(task.id, -1)
-            }
-        }
-    }
-
-    private fun recoverInterruptedScheduledSession() {
-        serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val task = scheduledTaskDao.getRecoverableTask() ?: return@launch
-            if (task.recoveryAttempts >= 2) {
-                restorePersistedVolume(task.originalSystemVolume)
-                scheduledTaskDao.updateRunState(task.id, task.lastRunAt, "FAILED", "", 0, 0)
-                scheduledTaskDao.updateOriginalSystemVolume(task.id, -1)
-                return@launch
-            }
-            scheduledTaskDao.updateRunState(
-                task.id,
-                task.lastRunAt,
-                "STARTING",
-                task.activeCycleId,
-                task.activeTrackIndex,
-                task.recoveryAttempts + 1
-            )
-            val recoveryIntent = Intent(this@MusicService, MusicService::class.java).apply {
-                action = ACTION_PLAY_ALARM
-                putExtra(EXTRA_SONG_URI, task.songUri)
-                putExtra(EXTRA_ALARM_ID, task.id)
-                putExtra(EXTRA_TARGET_VOLUME, task.targetVolume)
-                putExtra("extra_song_title", task.songTitle)
-                putExtra(EXTRA_ALARM_SINGLE_SHOT, true)
-                putExtra(EXTRA_ALARM_FADE_SECONDS, task.fadeInSeconds)
-                putExtra(EXTRA_ALARM_STOP_AFTER_MINUTES, task.stopAfterMinutes)
-                putExtra(EXTRA_ALARM_RECOVERY, true)
-                putExtra(EXTRA_ALARM_ORIGINAL_VOLUME, task.originalSystemVolume)
-                putStringArrayListExtra(
-                    EXTRA_ALARM_CONTENT_URIS,
-                    ArrayList(
-                        task.contentUris.lineSequence().filter(String::isNotBlank).toList()
-                            .ifEmpty { listOf(task.songUri) }
-                    )
-                )
-            }
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                onStartCommand(recoveryIntent, 0, 0)
-                player?.seekToDefaultPosition(task.activeTrackIndex.coerceAtLeast(0))
-            }
-        }
-    }
-
-    private fun restorePersistedVolume(volume: Int) {
-        if (volume < 0) return
-        runCatching {
-            val audioManager = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
-            audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, volume, 0)
-        }.onFailure { Log.e(TAG, "Unable to restore persisted media volume", it) }
-    }
-
-    private fun markScheduledInterrupted() {
-        val taskId = activeScheduledTaskId
-        // Read player on Main thread to avoid IllegalStateException: Player is accessed on the wrong thread
-        val currentTrackIndex = player?.currentMediaItemIndex?.coerceAtLeast(0)
-        restorePersistedVolume(previousSystemVolume ?: -1)
-        previousSystemVolume = null
-        if (taskId >= 0) serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            scheduledTaskDao.getTaskById(taskId)?.let { task ->
-                scheduledTaskDao.updateRunState(
-                    task.id,
-                    task.lastRunAt,
-                    "INTERRUPTED",
-                    task.activeCycleId,
-                    currentTrackIndex ?: task.activeTrackIndex,
-                    task.recoveryAttempts
-                )
-            }
-        }
     }
 
     @OptIn(UnstableApi::class)
@@ -818,7 +600,12 @@ class MusicService : MediaLibraryService() {
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        mediaSession = MediaLibrarySession.Builder(this, player!!, sessionCallback)
+        val controllerPlayer = object : androidx.media3.common.ForwardingPlayer(player!!) {
+            override fun setVolume(volume: Float) {
+                if (!SchedulePlaybackState.isActive) super.setVolume(volume)
+            }
+        }
+        mediaSession = MediaLibrarySession.Builder(this, controllerPlayer, sessionCallback)
             .setId("MusicService")
             .setSessionActivity(pendingIntent)
             .build()
@@ -870,13 +657,11 @@ class MusicService : MediaLibraryService() {
 
     override fun onDestroy() {
         retryHandler.removeCallbacksAndMessages(null)
-        if (activeScheduledTaskId >= 0) markScheduledInterrupted()
+        scheduledSession.close()
+        serviceScope.cancel()
         AudioEffectManager.release()
-        mediaSession?.run {
-            player.release()
-            release()
-            mediaSession = null
-        }
+        mediaSession?.release()
+        mediaSession = null
         player?.release()
         player = null
         super.onDestroy()
@@ -884,11 +669,7 @@ class MusicService : MediaLibraryService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        // Stop service if task removed, but keep notification active if playing?
-        // Usually handled by MediaSessionService logic.
-        // For simplicity:
-        if (player?.playWhenReady == false || player?.mediaItemCount == 0) {
-            isAlarmSingleShotMode = false
+        if (!scheduledSession.isActive && (player?.playWhenReady == false || player?.mediaItemCount == 0)) {
             stopSelf()
         }
     }

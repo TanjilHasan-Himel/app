@@ -179,3 +179,59 @@ playback-library update would make failures harder to isolate.
 
 Ask each of 3–4 testers to record device/Android version, then complete: permission flow, search a song, open an album and choose a non-first track, next/previous, seek, hero swipe, lyrics, Tools, speed, A-B save/apply, sleep timer, equalizer, background notification control and headphone disconnect. Record completion, confusion, failed taps, layout clipping and exact reproduction steps. This is qualitative feedback, not statistically representative research.
 
+## Scheduled Playback volume/fade research — 2026-12-05
+
+User-prioritized research before implementation planning. Full scope, sources, findings, proposed
+behavior, affected files and acceptance matrix: `AUDIA_SCHEDULED_VOLUME_RESEARCH.md`.
+
+| Scenario | Evidence/result |
+|---|---|
+| Saved target with previously low media volume | Static trace confirms `MusicService` changes STREAM_MUSIC; audible correctness NOT TESTED. |
+| Fade-in | Implemented, but starts before actual playback and has pause/focus risks; device envelope NOT TESTED. |
+| Scheduled fade-out | No persisted setting or scheduler implementation found; current automatic stops are immediate. Separate Player Sleep Timer does not supply it. |
+| Headphone/output policy | Static cap at 50%, based on connected output enumeration; target/effective mismatch is not exposed in the dialog. Route behavior NOT TESTED. |
+| Startup/restore/overlap/recovery | Static ordering, snapshot races, unconditional restore and reset-deadline risks documented; physical regressions NOT TESTED. |
+| Controller/input boundary | Exported service raw alarm-action path lacks the MediaSession custom-command trust check; external-app reproduction NOT TESTED. |
+| Debug regression baseline | `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug` — BUILD SUCCESSFUL in 9m 7s, exit 0; APK assembled. Unit task UP-TO-DATE; cached XML: 12 suites, 53 tests, 0 failures/errors/skips. No new volume/fade test executed. |
+| Documentation validation | `git diff --check` passed, exit 0; final status contains only the four research/handoff documentation files. |
+| Physical and broader gates | Physical-device, Android Auto, migration instrumentation, performance, battery, accessibility, responsive and audio-quality cases NOT TESTED. |
+
+No application code, schema or installed state was changed. No feature was marked Verified. Next:
+agree the proposed scheduling semantics, then implement/test startup volume ownership before saved
+fade-out. Canonical broader gate remains F0; F0C schema export and populated migrations now need
+coverage through the actual v11 schema.
+
+## Scheduled Playback volume, fades and editor implementation — 2026-12-05
+
+User authorized the researched repair and a simpler scheduler UI. Implementation is complete, but
+SCHEDULE-001 and F0 remain **Implemented/In progress**, not Verified, until audible route and
+lifecycle cases below are run.
+
+| Scenario | Evidence/result |
+|---|---|
+| Standard debug verification | `.\gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest :app:connectedDebugAndroidTest` — **BUILD SUCCESSFUL in 8m 26s**; 60 JVM tests and 8 instrumented tests passed, 0 failures/errors/skips; debug APK, test APK and lint report produced. |
+| Physical device | Samsung SM-M315F / Android 12 (API 31), connected over ADB. Instrumentation ran on this device. |
+| Saved target vs low system volume | Started at media-volume index 2; 56% schedule set the nearest device-supported index, then restored the captured original index. Pass. |
+| Fade envelope | Silent PCM fixture verified fade-in begins below full player gain, pauses without advancing, reaches unity, fades out before its saved deadline, and preview restores prior volume. Pass; this checks the digital gain envelope, not audible quality. |
+| Manual ownership/takeover | Full target overrides a low initial media volume; after user changes media volume during the session, Stop preserves the user's new value. Pass. |
+| Stop deadline while paused | A 60-second saved deadline completed while paused; notification/service session state was cleared and volume restored. Pass. |
+| Scheduler UI | Compose instrumentation verified 56% volume, independent fade selection, Preview/Save callbacks, and Save/settings reachability at 1.3× font scale. Pass. |
+| Room migration | Populated v8→v12 chain and populated v11→v12 migration preserved fixture rows and initialized new schedule defaults. Pass. |
+| Unit policy | Target rounding, fade-in/out envelopes, earliest stop bound, safe recovery, restore ownership and local-content validation covered by `ScheduledPlaybackPolicyTest`. Pass. |
+| Lint | `:app:lintDebug` passed with 0 errors and 153 warnings overall; warnings are primarily existing locale/API/dependency suggestions. The new mutable-collection and locale warnings from the scheduler editor were removed. |
+| Source hygiene | `git diff --check` passed. Shared worktree changes are listed by `git status --short`; no reset/checkout or unrelated cleanup was performed. |
+
+**NOT TESTED:** audible music/loudness or listener-perceived fade quality; speaker/wired/Bluetooth route changes; incoming call/audio focus/noisy-route behavior; notification Stop interaction; process death, reboot recovery and real upgrade data; Android Auto/controller interoperability and external-UID rejection; performance, battery, tablet/landscape and TalkBack. The device fade test used digital silence to avoid producing loud test audio.
+
+Remaining risks: Android OEMs may cap/fix STREAM_MUSIC volume or alter route behavior; scheduled target temporarily changes the shared Android media-stream volume. Recovery and ownership logic have policy and migration coverage but still need destructive lifecycle/route exercises on hardware. Next task: run audible speaker, wired and Bluetooth playback, then focus, notification, process-death/reboot and output-switch restoration tests on device. Do not mark SCHEDULE-001/F0 Verified before that evidence exists.
+
+## Scheduler Studio UI/UX Redesign & Wheel Picker — 2026-12-06
+
+| Scenario | Evidence/result |
+|---|---|
+| Unit tests, Lint & APKs | `.\gradlew.bat --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest` — **BUILD SUCCESSFUL in 5m 38s**; 60 JVM tests passed, 0 lint errors, debug and test APKs built. |
+| Compose UI & Wheel Swipe | `ScheduleDialogTest` on Samsung SM-M315F / Android 12 (`adb shell am instrument`) — **3/3 passed** (Playlist picker, 56% target volume, 1-tap `Fade out 15 seconds`, live Preview/Save, `1.3x` font scale reachability, vertical wheel swipe changing Hour & Minute). |
+| Room migration | `ScheduledTaskMigrationTest` on SM-M315F — **2/2 passed** (v8→v12 and v11→v12). |
+| Device install & smoke | `Audia-v9.1.3-debug.apk` (`versionCode=94`) installed and cold-launched on SM-M315F (PID `15879`, empty Audia crash buffer); `com.eplaytime.app.test` uninstalled. Visual screenshots inspected on device. |
+| Unchanged audio engine / deferred cases | `ScheduledPlaybackDeviceTest` (silent audio envelope) did not rerun after final UI-only edits; audible music/loudness, speaker/wired/Bluetooth, focus/call/noisy-route, notification Stop, process-death/reboot, Android Auto/external-UID, battery/performance, tablet/landscape, TalkBack remain **NOT TESTED**. |
+

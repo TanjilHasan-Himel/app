@@ -471,7 +471,7 @@ fun HomeScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {}  // MiniPlayer floats over content — not in bottomBar
     ) { innerPadding ->
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
             val screenWidth = maxWidth
             val cardWidth = remember(screenWidth) {
                 when {

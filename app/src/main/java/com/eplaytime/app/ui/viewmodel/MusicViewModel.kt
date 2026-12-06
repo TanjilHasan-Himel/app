@@ -477,6 +477,14 @@ class MusicViewModel @Inject constructor(
     private var progressUpdateJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            com.eplaytime.app.service.SchedulePlaybackState.status.collect { status ->
+                if (status.taskId >= 0) {
+                    volumeFadeJob?.cancel()
+                    cancelSleepTimer()
+                }
+            }
+        }
         initializeMediaController()
         loadLocalSongs()
         loadFavorites()
@@ -1224,6 +1232,10 @@ class MusicViewModel @Inject constructor(
      */
     fun togglePlayPause() {
         mediaController?.let { controller ->
+            if (com.eplaytime.app.service.SchedulePlaybackState.isActive) {
+                if (controller.playWhenReady) controller.pause() else controller.play()
+                return
+            }
             if (_isPlaying.value) {
                 if (_fadeOnPlayPause.value) {
                     viewModelScope.launch {
@@ -1497,6 +1509,7 @@ class MusicViewModel @Inject constructor(
     }
 
     private suspend fun fadePlayerVolume(from: Float, to: Float, durationMs: Long) {
+        if (com.eplaytime.app.service.SchedulePlaybackState.isActive) return
         val controller = mediaController ?: return
         volumeFadeJob?.cancel()
         val fadeJob = viewModelScope.launch {

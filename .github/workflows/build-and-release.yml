@@ -35,11 +35,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Java 17 (Temurin)
+      - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -119,10 +119,10 @@ jobs:
           {
             "versionCode": ${VERSION_CODE},
             "versionName": "${CLEAN_VERSION}",
-            "releaseTitle": "Audia ${VERSION_TAG}",
-            "releaseNotes": "Audia ${VERSION_TAG} release. Offline audio workstation with liquid glass interface and Audiophile Media3 core.",
+            "releaseTitle": "Audia ${CLEAN_VERSION} — Scheduled Playback & Studio Refresh",
+            "releaseNotes": "• Redesigned Scheduled Playback console with smooth time wheel controls and live fade curve preview\n• Smart scheduled volume override with independent gentle fade-in, fade-out, and automatic volume restoration\n• Saved playlist support for scheduled sessions and one-tap live preview\n• Overall playback stability, UI polish, and responsiveness enhancements",
             "downloadUrl": "https://github.com/TanjilHasan-Himel/app/releases/latest/download/Audia-latest.apk",
-            "releaseUrl": "https://github.com/TanjilHasan-Himel/app/releases/tag/${VERSION_TAG}"
+            "releaseUrl": "https://github.com/TanjilHasan-Himel/app/releases/latest"
           }
           EOF
           cat version.json
